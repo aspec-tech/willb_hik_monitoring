@@ -69,6 +69,28 @@ namespace SC6000DualMonitor
             VerifyRecipe();
             return new CalibrationModel(_mapping.Rows.Select(r => r.Label).ToArray(), _mapping.Rows.Select(r => r.Variable).ToArray(), values);
         }
+        public CalibrationFrame ReadDisplayed()
+        {
+            VerifyRecipe();
+            uint frame = _owner.CurrentFrame();
+            if (frame == 0) return null;
+            var pixels = new double[_sources.Length];
+            for (int i = 0; i < _sources.Length; i++)
+            {
+                var manager = _sources[i].SolRoot.ServerSDKManagerInstance.mModuleManager;
+                var raw = manager.QueryModuleOneResult(_sources[i].ID, false);
+                if (!raw.HasValue || raw.Value.nExecuteCount != frame) return null;
+                var result = manager.PreProData(raw.Value);
+                if (!TryPixel(result, _fields[i], out pixels[i])) return null;
+            }
+            if (frame != _owner.CurrentFrame()) return null;
+            return new CalibrationFrame { Frame = frame, Pixels = pixels, Time = DateTime.Now };
+        }
+        public string Recheck(uint frame)
+        {
+            VerifyRecipe();
+            return _owner.RecheckDimensions(frame, true);
+        }
         public void Arm()
         {
             lock (_gate) { _armed = false; _ready = null; _frames.Clear(); }
@@ -93,15 +115,25 @@ namespace SC6000DualMonitor
                 for (int i = 0; i < _sources.Length; i++)
                 {
                     if (!ReferenceEquals(sender, _sources[i])) continue;
-                    var results = data.pInfo.Where(f => f.strParamName == _fields[i]).ToArray();
-                    if (results.Length != 1 || results[0].nValueStatus != 1 || results[0].nValueNum != 1 || results[0].pFloatValue == null || results[0].pFloatValue.Length != 1) continue;
+                    double pixel;
+                    if (!TryPixel(data, _fields[i], out pixel)) continue;
                     // The existing circle recipe multiplies CircleRadius by its scale.
                     // Divide the requested physical diameter by this raw radius: converting
                     // it to diameter here would halve the scale and the recipe's output.
-                    var complete = _frames.Add(data.nExecuteCount, i, (double)results[0].pFloatValue[0]);
+                    var complete = _frames.Add(data.nExecuteCount, i, pixel);
                     if (complete != null) { _ready = complete; _armed = false; break; }
                 }
             }
+        }
+        private static bool TryPixel(ImvsSdkDefine.IMVS_MODULE_RESULT_INFO_LIST_EX_Data data, string field, out double pixel)
+        {
+            pixel = 0;
+            if (data.bIsSelfExecute != 0 || data.nErrorCode != 0 || data.pInfo == null) return false;
+            var values = data.pInfo.Where(f => f.strParamName == field).ToArray();
+            if (values.Length != 1 || values[0].nValueStatus != 1 || values[0].nValueNum != 1 ||
+                values[0].pFloatValue == null || values[0].pFloatValue.Length != 1) return false;
+            pixel = values[0].pFloatValue[0];
+            return CalibrationModel.Positive(pixel);
         }
         public void WriteModel(CalibrationModel model)
         {

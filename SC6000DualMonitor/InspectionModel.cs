@@ -107,7 +107,7 @@ namespace SC6000DualMonitor
     }
     internal static class InspectionSettingsController
     {
-        public static void Apply(IInspectionSettingsSession session, IList<ConditionRange> requested, IList<ConditionRange> baseline = null)
+        public static void Apply(IInspectionSettingsSession session, IList<ConditionRange> requested, IList<ConditionRange> baseline = null, Action afterSave = null)
         {
             foreach (var range in requested) range.Validate();
             if (requested.Count == 0 || requested.Select(r => r.Definition.Name).Distinct().Count() != requested.Count)
@@ -149,8 +149,12 @@ namespace SC6000DualMonitor
                 catch (Exception resume) { throw new InvalidOperationException("기존 범위는 복원했으나 검사 재개에 실패했습니다: " + resume.Message, failure); }
                 throw new InvalidOperationException("치수 적용/저장 실패. 기존 범위를 유지하거나 복원했습니다.\r\n" + failure.Message, failure);
             }
-            try { session.Resume(); }
-            catch (Exception ex) { throw new InvalidOperationException("치수 적용과 저장은 완료했으나 검사 재개에 실패했습니다: " + ex.Message, ex); }
+            try { if (afterSave != null) afterSave(); }
+            finally
+            {
+                try { session.Resume(); }
+                catch (Exception ex) { throw new InvalidOperationException("치수 적용과 저장은 완료했으나 검사 재개에 실패했습니다: " + ex.Message, ex); }
+            }
         }
         private static bool SameRanges(IList<ConditionRange> expected, IList<ConditionRange> actual)
         {

@@ -76,7 +76,9 @@ namespace SC6000DualMonitor
                         Rows = Enumerable.Range(0, 4).Select(i => { var source = (CalibrationSource)_sources[i].SelectedItem;
                             return new CalibrationMappingRow { Label = _labels[i].Text.Trim(), Variable = (string)_variables[i].SelectedItem,
                                 SourceId = source.Module.ID, SourceName = source.Module.Name, Field = source.Field }; }).ToArray() };
-                    catalog.Resolve(Mapping); DialogResult = DialogResult.OK; Close();
+                    catalog.Resolve(Mapping);
+                    Mapping.RestoreSizes(previous);
+                    DialogResult = DialogResult.OK; Close();
                 }
                 catch (Exception ex) { _status.Text = ex.Message; }
             };
@@ -96,6 +98,8 @@ namespace SC6000DualMonitor
             {
                 mapping = CalibrationMappingStore.Load(catalog.Camera, catalog.Procedure, catalog.Recipe);
                 if (mapping != null) catalog.Resolve(mapping);
+                else mapping = CalibrationMappingStore.FindCompatible(catalog.Camera, catalog.Procedure, catalog.Recipe,
+                    catalog.MatchTemplate);
             }
             catch (Exception ex) { configure = true; error = ex.Message; }
             while (true)
@@ -122,7 +126,7 @@ namespace SC6000DualMonitor
                 using (target)
                 {
                     CalibrationMappingStore.Save(mapping);
-                    using (var form = new CalibrationForm(target, title))
+                    using (var form = new CalibrationForm(target, title, mapping))
                         if (form.ShowDialog(owner) != DialogResult.Retry) return;
                 }
                 configure = true; error = "";

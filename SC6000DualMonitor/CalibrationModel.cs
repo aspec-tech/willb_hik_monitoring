@@ -55,13 +55,15 @@ namespace SC6000DualMonitor
         string Description { get; }
         CalibrationModel Baseline { get; }
         bool[] RadiusInputs { get; }
+        CalibrationFrame ReadDisplayed();
+        string Recheck(uint frame);
         void Arm();
         CalibrationFrame TakeFrame();
         void CancelRead();
     }
     internal static class CalibrationController
     {
-        public static void Apply(ICalibrationSettingsSession session, CalibrationModel baseline, CalibrationModel requested)
+        public static void Apply(ICalibrationSettingsSession session, CalibrationModel baseline, CalibrationModel requested, Action afterSave = null)
         {
             if (baseline == null || requested == null || !baseline.SameTargets(requested)) throw new InvalidOperationException("기준 측정값을 먼저 읽으세요.");
             if (!baseline.Same(session.ReadModel())) throw new InvalidOperationException("보정계수가 변경되었습니다. 기준 측정값을 다시 읽으세요.");
@@ -101,8 +103,12 @@ namespace SC6000DualMonitor
                 catch (Exception ex) { throw new InvalidOperationException("기존 계수는 유지/복원했으나 검사 재개 실패: " + ex.Message, failure); }
                 throw new InvalidOperationException("보정 적용 실패. 기존 계수를 유지하거나 복원했습니다.\r\n" + failure.Message, failure);
             }
-            try { session.Resume(); }
-            catch (Exception ex) { throw new InvalidOperationException("보정 저장은 완료했으나 검사 재개 실패: " + ex.Message, ex); }
+            try { if (afterSave != null) afterSave(); }
+            finally
+            {
+                try { session.Resume(); }
+                catch (Exception ex) { throw new InvalidOperationException("보정 저장은 완료했으나 검사 재개 실패: " + ex.Message, ex); }
+            }
         }
     }
     internal sealed class CalibrationFrame

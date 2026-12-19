@@ -41,6 +41,14 @@ namespace SC6000DualMonitor
         public event Action Rendered;
         public string Availability { get; private set; }
         public bool HasViews { get { return _views.Count > 0; } }
+        public uint DisplayedFrame(string procedure)
+        {
+            var views = _views.Where(v => v.Control.IsVisible &&
+                string.Equals((string)v.OwnerField.GetValue(v.Control), procedure, StringComparison.Ordinal)).ToArray();
+            if (_disposed || views.Length == 0) return 0;
+            uint frame = views[0].CompletedFrame.GetValueOrDefault();
+            return frame != 0 && views.All(v => Matches(v, frame, procedure)) ? frame : 0;
+        }
         public string Describe()
         {
             return "화면 임시 보관: " + _snapshots.Count + "개 / " + (_snapshotBytes / 1024 / 1024) + "MB / 오래된 화면 제거: " + _evicted +

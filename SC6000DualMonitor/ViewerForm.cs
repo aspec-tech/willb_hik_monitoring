@@ -146,6 +146,8 @@ namespace SC6000DualMonitor
             try
             {
                 inspection = new RemoteInspectionSession(_settings);
+                inspection.DisplayedFrame = guid => _capture == null || _displayHold.IsHeld || _recipeLoading || _recipeRefreshPending
+                    ? 0u : _capture.DisplayedFrame(guid);
                 _solutions.Inspection.Bind(inspection, path);
                 _boundRecipe = path; _captureSession = inspection;
                 inspection.NgCaptureRequested += OnNgCapture;

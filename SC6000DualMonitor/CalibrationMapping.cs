@@ -15,6 +15,12 @@ namespace SC6000DualMonitor
         public uint GlobalModuleId { get; set; }
         public string GlobalModuleName { get; set; }
         public CalibrationMappingRow[] Rows { get; set; }
+        public decimal[] ActualMm { get; set; }
+        public string SuggestedFrom { get; set; }
+        public bool HasSizes
+        {
+            get { return ActualMm != null && ActualMm.Length == 4 && ActualMm.All(v => v > 0 && v <= 1000000); }
+        }
         public void Validate()
         {
             if (string.IsNullOrWhiteSpace(Camera) || string.IsNullOrWhiteSpace(Procedure) || string.IsNullOrWhiteSpace(Recipe) ||
@@ -26,6 +32,22 @@ namespace SC6000DualMonitor
         }
         public bool Matches(string camera, string procedure, string recipe)
         { return Camera == camera && Procedure == procedure && Recipe == recipe; }
+        public void RestoreSizes(CalibrationMapping previous)
+        {
+            if (previous == null || !previous.HasSizes || previous.GlobalModuleName != GlobalModuleName ||
+                !previous.Matches(Camera, Procedure, Recipe) || previous.Rows == null || previous.Rows.Length != Rows.Length) return;
+            var sizes = new decimal[Rows.Length];
+            for (int i = 0; i < Rows.Length; i++)
+            {
+                var row = Rows[i];
+                int index = Array.FindIndex(previous.Rows, r => r.Variable == row.Variable &&
+                    r.SourceName == row.SourceName && r.Field == row.Field);
+                if (index < 0) return;
+                sizes[i] = previous.ActualMm[index];
+            }
+            ActualMm = sizes;
+            SuggestedFrom = previous.SuggestedFrom;
+        }
     }
     internal sealed class CalibrationMappingRow
     {
@@ -35,7 +57,7 @@ namespace SC6000DualMonitor
         public string SourceName { get; set; }
         public string Field { get; set; }
     }
-    // Local files store wiring only, NEVER coefficients. Actual coefficients belong to the camera recipe.
+    // Wiring and operator inputs are local. Coefficients belong to the camera recipe.
     internal static class CalibrationMappingStore
     {
         internal static string Key(string camera, string procedure, string recipe)
@@ -44,7 +66,7 @@ namespace SC6000DualMonitor
                 return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(
                     new JavaScriptSerializer().Serialize(new[] { camera, procedure, recipe })))).Replace("-", "");
         }
-        private static string PathFor(string camera, string procedure, string recipe)
+        internal static string PathFor(string camera, string procedure, string recipe)
         { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SC6000Monitor", "CalibrationMappings", Key(camera, procedure, recipe) + ".json"); }
         public static CalibrationMapping Load(string camera, string procedure, string recipe)
         {
@@ -67,6 +89,29 @@ namespace SC6000DualMonitor
                 if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+        public static CalibrationMapping FindCompatible(string camera, string procedure, string recipe, Action<CalibrationMapping> validate)
+        {
+            var folder = new DirectoryInfo(Path.GetDirectoryName(PathFor(camera, procedure, recipe)));
+            if (!folder.Exists) return null;
+            CalibrationMapping wiringOnly = null;
+            foreach (var file in folder.GetFiles("*.json").OrderByDescending(f => f.LastWriteTimeUtc))
+            {
+                try
+                {
+                    var candidate = new JavaScriptSerializer().Deserialize<CalibrationMapping>(File.ReadAllText(file.FullName, Encoding.UTF8));
+                    if (candidate == null || candidate.Camera != camera || candidate.Procedure != procedure || candidate.Recipe == recipe) continue;
+                    candidate.Validate();
+                    if (candidate.HasSizes && string.IsNullOrEmpty(candidate.SuggestedFrom))
+                        candidate.SuggestedFrom = Path.GetFileName(candidate.Recipe);
+                    candidate.Recipe = recipe;
+                    validate(candidate);
+                    if (candidate.HasSizes) return candidate;
+                    if (wiringOnly == null) wiringOnly = candidate;
+                }
+                catch (Exception ex) { System.Diagnostics.Trace.WriteLine("Calibration template: " + ex.Message); }
+            }
+            return wiringOnly;
         }
     }
 }

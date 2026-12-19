@@ -28,6 +28,8 @@ class CalibrationTests
         public void Resume(){Paused=false;Events.Add("resume");}
         public void Save(){Events.Add("save");if(ChangeDuringSave){ChangeDuringSave=false;Values[Baseline.Variables[0]]=.123;}if(FailSave||FailEverySave){FailSave=false;throw new Exception("save failed");}}
         public void Arm(){Armed=true;} public void CancelRead(){Armed=false;}
+        public CalibrationFrame ReadDisplayed(){return Next;}
+        public string Recheck(uint frame){Check(Paused,"recheck before production resumes");Events.Add("recheck");return "OK";}
         public CalibrationFrame TakeFrame(){var frame=Next;Next=null;return frame;}public void Dispose(){}
     }
     static T Field<T>(object o,string n){return (T)o.GetType().GetField(n,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(o);}
@@ -100,6 +102,43 @@ class CalibrationTests
             var collector=new CalibrationFrameCollector();Check(collector.Add(1,0,500)==null,"wait for others");collector.Add(2,1,225);collector.Add(1,2,250);Check(collector.Add(1,3,325)==null,"no mixed execution counts");var frame=collector.Add(1,1,225);Check(frame.Frame==1&&frame.Pixels.SequenceEqual(pixels),"same frame join");collector.Clear();Check(collector.Add(3,0,double.NaN)==null,"invalid callback ignored");
             for(uint i=0;i<1000;i++)collector.Add(i,0,1);Check(collector.Add(999,1,2)==null,"bounded collector");
             var mapping=Mapping();mapping.Validate();Check(mapping.Matches("192.168.10.51","Proc1","/root/A.solx"),"mapping identity");Check(!mapping.Matches("192.168.10.52","Proc1","/root/A.solx"),"other camera rejected");
+            var original=Mapping();
+            original.Camera="test-"+Guid.NewGuid().ToString("N");
+            original.ActualMm=actual.Select(x=>(decimal)x).ToArray();
+            var edited=Mapping();edited.Camera=original.Camera;
+            Array.Reverse(edited.Rows);edited.Rows[0].Label="new label";
+            edited.RestoreSizes(original);
+            Check(edited.ActualMm.SequenceEqual(original.ActualMm.Reverse()),"label changes and row order preserve sizes by source");
+            edited.ActualMm=null;edited.Rows[0].Variable="other_scale";edited.RestoreSizes(original);
+            Check(!edited.HasSizes,"different wiring does not inherit old sizes");
+            try
+            {
+            CalibrationMappingStore.Save(original);
+            var next=CalibrationMappingStore.FindCompatible(original.Camera,"Proc1","/root/B.solx",m=>m.Validate());
+            Check(next.Recipe=="/root/B.solx" && next.SuggestedFrom=="A.solx" && next.HasSizes,"compatible new model suggests previous inputs");
+            Check(CalibrationMappingStore.FindCompatible(original.Camera,"Proc2","/root/B.solx",m=>m.Validate())==null,"other procedure isolated");
+            Check(CalibrationMappingStore.FindCompatible(original.Camera,"Proc1","/root/B.solx",m=>{throw new InvalidOperationException();})==null,"incompatible mapping rejected");
+            next.ActualMm[0]=16;CalibrationMappingStore.Save(next);
+            Check(CalibrationMappingStore.Load(original.Camera,"Proc1",original.Recipe).ActualMm[0]==14,"B does not overwrite A");
+            }
+            finally
+            {
+                foreach (var recipe in new[]{original.Recipe,"/root/B.solx"})
+                    System.IO.File.Delete(CalibrationMappingStore.PathFor(original.Camera,original.Procedure,recipe));
+            }
+            f=new Fake{Next=frame};
+            using(var form=new CalibrationForm(f,"test",original))
+            {
+                form.StartPosition=FormStartPosition.Manual;form.Location=new Point(-20000,-20000);form.ShowInTaskbar=false;form.Show();Application.DoEvents();
+                Check(!f.Armed && Field<Button>(form,"_apply").Enabled && Field<CalibrationModel>(form,"_requested").Same(wanted),"displayed frame and remembered sizes ready without trigger");
+                Check(f.Writes==0,"opening a model does not write coefficients");
+            }
+            f=new Fake();
+            CalibrationController.Apply(f,baseline,wanted,()=>f.Recheck(1));
+            Check(f.Events.IndexOf("save")<f.Events.IndexOf("recheck") && f.Events.IndexOf("recheck")<f.Events.IndexOf("resume"),"save, recheck, resume in order");
+            f=new Fake{FailSave=true};
+            Reject(()=>CalibrationController.Apply(f,baseline,wanted,()=>f.Recheck(1)),"failed save");
+            Check(!f.Events.Contains("recheck") && !f.Paused,"skip recheck after rollback");
             string key=CalibrationMappingStore.Key(mapping.Camera,mapping.Procedure,mapping.Recipe);
             Check(key!=CalibrationMappingStore.Key("192.168.10.52",mapping.Procedure,mapping.Recipe),"camera-isolated key");Check(key!=CalibrationMappingStore.Key(mapping.Camera,mapping.Procedure,"/root/B.solx"),"recipe-isolated key");Check(key!=CalibrationMappingStore.Key(mapping.Camera,"Proc2",mapping.Recipe),"flow-isolated key");
             mapping.Rows[1].Variable=mapping.Rows[0].Variable;Reject(mapping.Validate,"duplicate mapping variable");mapping=Mapping();mapping.Rows[1].SourceId=mapping.Rows[0].SourceId;Reject(mapping.Validate,"duplicate measurement source");mapping=Mapping();mapping.Rows[0].Field="CalibratedDistance";Reject(mapping.Validate,"scaled measurement not raw pixel");

@@ -8,6 +8,7 @@ namespace SC6000DualMonitor
     internal sealed class CalibrationForm : Form
     {
         private readonly ICalibrationEditorSession _session;
+        private readonly CalibrationMapping _mapping;
         private readonly NumericUpDown[] _actual;
         private readonly Label[] _pixels, _factors;
         private readonly Label _status = new Label { Dock = DockStyle.Fill, AutoSize = false };
@@ -18,9 +19,11 @@ namespace SC6000DualMonitor
         private CalibrationModel _requested;
         private DateTime _deadline;
         private bool _waiting;
-        public CalibrationForm(ICalibrationEditorSession session, string title)
+        private bool _fromDisplay;
+        public CalibrationForm(ICalibrationEditorSession session, string title, CalibrationMapping mapping = null)
         {
             _session = session;
+            _mapping = mapping;
             int count = session.Baseline.Count;
             _actual = new NumericUpDown[count]; _pixels = new Label[count]; _factors = new Label[count];
             Text = title + " | 치수 보정";
@@ -32,7 +35,12 @@ namespace SC6000DualMonitor
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-            layout.Controls.Add(new Label { Dock = DockStyle.Fill, Text = session.Description + "\r\n기준 제품을 놓고 [기준 측정값 읽기]를 누른 뒤 검사 트리거를 1회 보내세요.\r\n표시된 각 항목의 실제 치수를 mm로 입력하세요. 원은 지름을 입력합니다.\r\n적용 중에는 생산 트리거를 멈추세요. 현재 카메라 레시피에 저장합니다." }, 0, 0);
+            bool suggested = mapping != null && mapping.HasSizes && !string.IsNullOrEmpty(mapping.SuggestedFrom);
+            layout.Controls.Add(new Label { Dock = DockStyle.Fill, Text = session.Description +
+                "\r\n표시 중인 기준 제품의 실제 치수(mm)를 입력하세요. 원은 지름을 입력합니다." +
+                "\r\n생산 트리거를 멈추고 적용하면 현재 레시피에 저장한 뒤 같은 회차의 치수를 재판정합니다." +
+                (suggested ? "\r\n" + mapping.SuggestedFrom + "의 입력값입니다. 현재 모델의 실제 치수를 확인하세요." :
+                    "\r\n다른 제품을 측정하려면 [기준 측정값 읽기]를 누른 뒤 트리거를 1회 보내세요.") }, 0, 0);
             var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = count + 1, AutoScroll = true, CellBorderStyle = TableLayoutPanelCellBorderStyle.Single };
             foreach (float width in new float[] { 16, 20, 20, 22, 22 }) table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, width));
             for (int i = 0; i <= count; i++) table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
@@ -43,6 +51,7 @@ namespace SC6000DualMonitor
                 table.Controls.Add(Cell(session.Baseline.Names[i] + (session.RadiusInputs[i] ? " (지름)" : "")), 0, i + 1);
                 _pixels[i] = Cell("읽기 전" + PixelBasis(i)); table.Controls.Add(_pixels[i], 1, i + 1);
                 _actual[i] = new NumericUpDown { DecimalPlaces = 6, Minimum = 0, Maximum = 1000000, Increment = 0.01m, Dock = DockStyle.Fill, ThousandsSeparator = true };
+                if (mapping != null && mapping.HasSizes) _actual[i].Value = mapping.ActualMm[i];
                 _actual[i].ValueChanged += delegate { Recalculate(); };
                 table.Controls.Add(_actual[i], 2, i + 1);
                 table.Controls.Add(Cell(session.Baseline.Factors[i].ToString("G12")), 3, i + 1);
@@ -58,12 +67,23 @@ namespace SC6000DualMonitor
             _read.Click += delegate { BeginRead(); };
             _apply.Click += delegate { Apply(); };
             _timer.Tick += delegate { Poll(); }; _timer.Start();
+            Shown += delegate
+            {
+                try
+                {
+                    var current = _session.ReadDisplayed();
+                    if (current != null) { _fromDisplay = true; ShowFrame(current); return; }
+                    _status.Text = "화면과 일치하는 측정값이 없습니다. [기준 측정값 읽기]를 누르고 트리거를 1회 보내세요.";
+                }
+                catch (Exception ex) { _status.Text = "현재 화면 조회 실패. [기준 측정값 읽기]를 사용하세요.\r\n" + ex.Message; }
+            };
         }
         private static Label Cell(string text) { return new Label { Text = text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter }; }
         private string PixelBasis(int i)
         { return _session.RadiusInputs[i] ? " (반지름)" : ""; }
         private void BeginRead()
         {
+            _fromDisplay = false;
             _frame = null; _requested = null; _apply.Enabled = false;
             foreach (var label in _pixels) label.Text = "대기";
             foreach (var label in _factors) label.Text = "—";
@@ -78,18 +98,19 @@ namespace SC6000DualMonitor
         {
             if (!_waiting) return;
             var frame = _session.TakeFrame();
-            if (frame != null)
-            {
-                _waiting = false; _frame = frame;
-                for (int i = 0; i < _actual.Length; i++) _pixels[i].Text = frame.Pixels[i].ToString("G9") + PixelBasis(i);
-                _status.Text = "회차 " + frame.Frame + " / " + frame.Time.ToString("HH:mm:ss") + " 기준 측정값 고정. 표시된 항목의 실제 치수를 입력하세요.";
-                Recalculate();
-            }
+            if (frame != null) ShowFrame(frame);
             else if (DateTime.UtcNow > _deadline)
             {
                 _waiting = false; _session.CancelRead();
                 _status.Text = "측정값 수신 시간 초과. 기준 제품의 선/원 검출과 트리거를 확인한 후 다시 읽으세요.";
             }
+        }
+        private void ShowFrame(CalibrationFrame frame)
+        {
+            _waiting = false; _frame = frame;
+            for (int i = 0; i < _actual.Length; i++) _pixels[i].Text = frame.Pixels[i].ToString("G9") + PixelBasis(i);
+            _status.Text = "회차 " + frame.Frame + " 측정값 고정. 실제 치수를 확인한 뒤 [적용 및 카메라 저장]을 누르세요.";
+            Recalculate();
         }
         private void Recalculate()
         {
@@ -106,14 +127,32 @@ namespace SC6000DualMonitor
             _apply.Enabled = _read.Enabled = false;
             try
             {
-                CalibrationController.Apply(_session, _session.Baseline, _requested);
-                MessageBox.Show(this, _session.Baseline.Count + "개 보정계수를 현재 카메라 레시피에 저장했습니다. 이후 검사는 저장한 계수로 계산합니다.", "치수 보정 완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (_fromDisplay)
+                {
+                    var current = _session.ReadDisplayed();
+                    if (current == null || current.Frame != _frame.Frame || !current.Pixels.SequenceEqual(_frame.Pixels))
+                        throw new InvalidOperationException("기준 이미지가 변경되었습니다. 보정 창을 다시 열거나 [기준 측정값 읽기]로 측정하세요.");
+                }
+                string result = "";
+                CalibrationController.Apply(_session, _session.Baseline, _requested, delegate
+                {
+                    try { result = _session.Recheck(_frame.Frame); }
+                    catch (Exception ex) { result = "화면 재판정 실패: " + ex.Message; }
+                });
+                if (_mapping != null)
+                {
+                    _mapping.ActualMm = _actual.Select(a => a.Value).ToArray();
+                    _mapping.SuggestedFrom = null;
+                    try { CalibrationMappingStore.Save(_mapping); }
+                    catch (Exception ex) { result += "\r\nPC에 입력 치수를 기억하지 못했습니다: " + ex.Message; }
+                }
+                MessageBox.Show(this, "현재 카메라 레시피에 저장했습니다.\r\n" + result, "치수 보정 완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 DialogResult = DialogResult.OK; Close();
             }
             catch (Exception ex)
             {
                 _frame = null; _requested = null;
-                _status.Text = "적용하지 못했습니다. 오류 내용을 확인하세요.";
+                _status.Text = ex.Message;
                 MessageBox.Show(this, ex.Message, "치수 보정", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally { _read.Enabled = true; }

@@ -55,7 +55,12 @@ internal static class InspectionLogicTests
         counter.Reset(); Check(counter.Read().Total == 0, "reset");
         var before = new[] { new ConditionRange(definitions[0], 13.8, 14.3), new ConditionRange(definitions[4], 6.3, 6.7) };
         var after = new[] { new ConditionRange(definitions[0], 15, 16), new ConditionRange(definitions[4], 7, 8) };
-        var success = new FakeSession(before); InspectionSettingsController.Apply(success, after);
+        var success = new FakeSession(before);
+        bool rechecked = false;
+        InspectionSettingsController.Apply(success, after, before, () => {
+            rechecked = success.Paused && success.Saves == 1 && success.Values[0].Matches(after[0]);
+        });
+        Check(rechecked, "updated tolerance rechecked before trigger mode resumes");
         Check(success.Values[0].Matches(after[0]) && success.Saves == 1 && success.Resumed, "apply readback save resume");
         var stale = new FakeSession(after);
         Throws(() => InspectionSettingsController.Apply(stale, before, before), "stale edit rejected");

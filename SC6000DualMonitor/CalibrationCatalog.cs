@@ -55,6 +55,14 @@ namespace SC6000DualMonitor
             return global.GetAllGlobalVar().Where(v => string.Equals(v.strValueType, "float", StringComparison.OrdinalIgnoreCase))
                 .Select(v => v.strValueName).OrderBy(v => v, StringComparer.Ordinal).ToArray();
         }
+        public void MatchTemplate(CalibrationMapping mapping)
+        {
+            var global = Globals.Single(g => g.Name == mapping.GlobalModuleName);
+            mapping.GlobalModuleId = global.ID;
+            foreach (var row in mapping.Rows)
+                row.SourceId = Sources.Single(s => s.Module.Name == row.SourceName && s.Field == row.Field).Module.ID;
+            Resolve(mapping);
+        }
         public GlobalVariableModuleTool Resolve(CalibrationMapping mapping)
         {
             mapping.Validate();
