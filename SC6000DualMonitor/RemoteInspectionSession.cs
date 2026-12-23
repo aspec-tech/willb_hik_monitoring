@@ -189,7 +189,7 @@ namespace SC6000DualMonitor
                     if (_disposed) throw new ObjectDisposedException("RemoteInspectionSession");
                     if (_csvCapture != null) return;
                 }
-                if (mapping == null) throw new InvalidOperationException("CSV 항목 설정을 먼저 완료하세요.");
+                if (mapping == null) throw new InvalidOperationException("CSV 항목 연결을 확인할 수 없습니다.");
                 var created = new CsvModuleCapture(_procedure, mapping, ReadRanges());
                 created.SampleReady += OnCsvSample;
                 bool accepted = false;

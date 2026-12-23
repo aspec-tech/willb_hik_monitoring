@@ -16,7 +16,7 @@ namespace SC6000DualMonitor
             ModuleNames = (names ?? Enumerable.Empty<string>()).ToArray();
             if (ModuleNames.Length != 4 || ModuleNames.Any(string.IsNullOrWhiteSpace) ||
                 ModuleNames.Distinct(StringComparer.Ordinal).Count() != 4)
-                throw new InvalidOperationException("CB, WIRE, INS, C에 해당하는 서로 다른 모듈을 4개 선택하세요.");
+                throw new InvalidOperationException("저장된 CSV 연결 정보에 서로 다른 Format 모듈 4개가 필요합니다.");
         }
         public void Validate(IEnumerable<string> available)
         {
@@ -24,7 +24,7 @@ namespace SC6000DualMonitor
             var missing = ModuleNames.Where(n => !set.Contains(n)).ToArray();
             if (missing.Length > 0)
                 throw new InvalidOperationException("현재 레시피에서 CSV 모듈을 찾을 수 없습니다: " + string.Join(", ", missing) +
-                    ". 모듈 이름을 변경했다면 CSV 모듈 설정을 다시 선택하세요.");
+                    ". CSV 항목 확인에서 현재 레시피의 모듈 이름을 확인하세요.");
         }
     }
 
@@ -71,12 +71,15 @@ namespace SC6000DualMonitor
             }
             return new CsvModuleMapping(File.ReadAllLines(file, Encoding.UTF8));
         }
+        public CsvModuleMapping Current(string procedure, string recipe)
+        {
+            return Read(procedure, recipe) ?? new CsvModuleMapping(new[] { "CB", "WIRE", "INS", "Circle_Format" });
+        }
         public CsvModuleMapping Resolve(string procedure, string recipe, IEnumerable<string> available)
         {
-            var mapping = Read(procedure, recipe);
-            if (mapping == null) throw new InvalidOperationException("항목 설정에서 이 카메라의 Format 모듈 4개를 한 번 선택하세요.");
+            var mapping = Current(procedure, recipe);
             mapping.Validate(available);
-            // Migrate only the active recipe's verified mapping. Never guess a column by module order.
+            // Persist only names verified in the active recipe. Opening the read-only view never writes.
             if (!File.Exists(FixedFile(procedure))) Write(procedure, recipe, mapping);
             return mapping;
         }
@@ -96,52 +99,50 @@ namespace SC6000DualMonitor
 
     internal sealed class CsvMappingForm : Form
     {
-        private readonly ComboBox[] _choices = new ComboBox[4];
-        public CsvModuleMapping Selection { get; private set; }
-        public CsvMappingForm(IEnumerable<string> modules, CsvModuleMapping existing)
+        public CsvMappingForm(IEnumerable<string> modules, CsvModuleMapping mapping)
         {
-            Text = "CSV 측정값 모듈 연결";
-            Size = new Size(520, 310);
-            MinimumSize = new Size(500, 290);
-            StartPosition = FormStartPosition.CenterParent;
+            Text = "CSV 측정 항목 확인";
             Font = new Font("Segoe UI", 10);
-            var names = modules.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
-            var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 6, Padding = new Padding(12) };
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 115));
+            ClientSize = new Size(520, 258);
+            MinimumSize = Size;
+            StartPosition = FormStartPosition.CenterParent;
+            MinimizeBox = false;
+            var names = new HashSet<string>(modules, StringComparer.Ordinal);
+            var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 6, Padding = new Padding(12) };
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            for (int i = 0; i < 4; i++) table.RowStyles.Add(new RowStyle(SizeType.Percent, 25));
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-            for (int i = 0; i < 4; i++) table.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var explain = new Label { Text = "이 카메라의 같은 검사 흐름에서 모든 모델에 공통으로 사용할 Format 모듈을 선택하세요.", Dock = DockStyle.Fill };
-            table.Controls.Add(explain, 0, 0); table.SetColumnSpan(explain, 2);
+            table.Controls.Add(Cell("측정 항목"), 0, 0);
+            table.Controls.Add(Cell("Format 모듈 (읽기 전용)"), 1, 0);
+            table.Controls.Add(Cell("현재 레시피"), 2, 0);
             string[] labels = { "CB (Top)", "WIRE (Middle)", "INS (Bottom)", "C (Circle)" };
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < labels.Length; i++)
             {
-                table.Controls.Add(new Label { Text = labels[i], Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, i + 1);
-                var choice = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-                choice.Items.AddRange(names);
-                if (existing != null && names.Contains(existing.ModuleNames[i])) choice.SelectedItem = existing.ModuleNames[i];
-                _choices[i] = choice;
-                table.Controls.Add(choice, 1, i + 1);
+                string name = mapping.ModuleNames[i];
+                bool found = names.Contains(name);
+                var value = Cell(name);
+                value.BackColor = SystemColors.Window;
+                value.Padding = new Padding(8, 0, 0, 0);
+                value.Margin = new Padding(3);
+                var status = Cell(found ? "있음" : "없음");
+                status.ForeColor = found ? Color.DarkGreen : Color.Firebrick;
+                table.Controls.Add(Cell(labels[i]), 0, i + 1);
+                table.Controls.Add(value, 1, i + 1);
+                table.Controls.Add(status, 2, i + 1);
             }
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-            var ok = new Button { Text = "저장", AutoSize = true };
-            var cancel = new Button { Text = "취소", AutoSize = true, DialogResult = DialogResult.Cancel };
-            buttons.Controls.Add(cancel); buttons.Controls.Add(ok);
-            table.Controls.Add(buttons, 0, 5); table.SetColumnSpan(buttons, 2);
+            var close = new Button { Text = "닫기", Dock = DockStyle.Fill, DialogResult = DialogResult.Cancel };
+            table.Controls.Add(close, 2, 5);
             Controls.Add(table);
-            AcceptButton = ok; CancelButton = cancel;
-            ok.Click += delegate
-            {
-                try
-                {
-                    Selection = new CsvModuleMapping(_choices.Select(c => c.SelectedItem as string));
-                    Selection.Validate(names);
-                    DialogResult = DialogResult.OK;
-                    Close();
-                }
-                catch (Exception ex) { MessageBox.Show(this, ex.Message, "CSV 모듈 선택", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-            };
+            AcceptButton = close; CancelButton = close;
+        }
+
+        private static Label Cell(string text)
+        {
+            return new Label { Text = text, UseMnemonic = false, Dock = DockStyle.Fill,
+                AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         }
     }
 }

@@ -105,6 +105,32 @@ class CsvRegressionTests
         string mappingCamera="csv-test-"+Guid.NewGuid().ToString("N");
         Func<string,object> createStore=ip=>Activator.CreateInstance(T("CsvMappingStore"),new object[]{ip});
         var store=createStore(mappingCamera);
+        var defaults=new[]{"CB","WIRE","INS","Circle_Format"};
+        var fresh=createStore(mappingCamera+"-fresh");
+        var initial=Call(fresh,"Current","Proc1","/model.solx");
+        Check(((string[])Field(initial,"ModuleNames")).SequenceEqual(defaults),"first use follows the fixed site names");
+        using(var view=(Form)Activator.CreateInstance(T("CsvMappingForm"),new object[]{defaults.Take(3).ToArray(),initial}))
+        {
+            var table=view.Controls.OfType<TableLayoutPanel>().Single();
+            Check(table.Controls.Cast<Control>().All(c=>c is Label || c is Button),"mapping has no editable controls");
+            Check(table.Controls.OfType<Button>().Single().Text=="닫기","close is the only action");
+            Check(Enumerable.Range(1,4).Select(i=>table.GetControlFromPosition(1,i).Text).SequenceEqual(defaults),"all four names in their original slots");
+            Check(table.GetControlFromPosition(2,4).Text=="없음" && table.GetControlFromPosition(2,1).Text=="있음","missing module remains visible");
+        }
+        using(var view=(Form)Activator.CreateInstance(T("CsvMappingForm"),new object[]{defaults,initial}))
+        {
+            var table=view.Controls.OfType<TableLayoutPanel>().Single();
+            Check(Enumerable.Range(1,4).All(i=>table.GetControlFromPosition(2,i).Text=="있음"),"all site modules present");
+            view.StartPosition=FormStartPosition.Manual;view.Location=new System.Drawing.Point(-20000,-20000);
+            view.ShowInTaskbar=false;view.Show();Application.DoEvents();
+            using(var preview=new System.Drawing.Bitmap(view.ClientSize.Width,view.ClientSize.Height))
+            {
+                table.DrawToBitmap(preview,view.ClientRectangle);
+                preview.Save(Path.Combine(args[2],"csv-readonly.png"),System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+        Check(Call(fresh,"Read","Proc1","/model.solx")==null,"viewing does not save");
+        Check(Call(fresh,"Resolve","Proc1","/model.solx",defaults)!=null,"first recording works with the four site modules");
         var legacy=(string)Call(store,"FileFor","Proc1","/recipeA.solx");
         Directory.CreateDirectory(Path.GetDirectoryName(legacy));
         var names=new[]{"a","b","c","d"};
@@ -113,6 +139,7 @@ class CsvRegressionTests
         Call(store,"Resolve","Proc1","/recipeA.solx",names);
         Check(Call(createStore(mappingCamera),"Read","Proc1","/recipeB.solx")!=null,"verified old mapping migrated for restart and model changes");
         Call(store,"Write","Proc1","/recipeA.solx",map);
+        Check(((string[])Field(Call(store,"Current","Proc1","/recipeB.solx"),"ModuleNames")).SequenceEqual(names),"preserve customized assignments for display");
         Check(Call(store,"Read","Proc1","/recipeA.solx")!=null,"mapping saved");
         var otherRecipe=Call(store,"Resolve","Proc1","/recipeB.solx",new[]{"d","c","b","a"});
         Check(((string[])Field(otherRecipe,"ModuleNames")).SequenceEqual(names),"module list order cannot rearrange fixed CSV slots");

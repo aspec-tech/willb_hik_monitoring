@@ -17,7 +17,7 @@ namespace SC6000DualMonitor
         private readonly Button _reset = new Button { Text = "Reset", AutoSize = true };
         private readonly CheckBox _csvEnabled = new CheckBox { Text = "CSV 기록 저장", AutoSize = true, Checked = false };
         private readonly Button _csvFolder = new Button { Text = "폴더", AutoSize = true };
-        private readonly Button _csvMappingButton = new Button { Text = "항목 설정", AutoSize = true };
+        private readonly Button _csvMappingButton = new Button { Text = "항목 확인", AutoSize = true };
         private readonly CsvMappingStore _csvMappingStore;
         private readonly Label _csvState = new Label { AutoSize = false, Width = 162, Height = 26, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Text = "CSV 기록 중지", ForeColor = Color.DimGray };
         private readonly CsvInspectionWriter _csvWriter;
@@ -108,7 +108,7 @@ namespace SC6000DualMonitor
             _csvState.Width = 520;
             _csvState.Height = 60;
             _csvMappingButton.Enabled = false;
-            _csvMappingButton.Click += delegate { ConfigureCsvMapping(); };
+            _csvMappingButton.Click += delegate { ShowCsvMapping(); };
             _csvFolder.Click += delegate
             {
                 try { Directory.CreateDirectory(_csvWriter.Folder); System.Diagnostics.Process.Start("explorer.exe", "\"" + _csvWriter.Folder + "\""); }
@@ -183,38 +183,23 @@ namespace SC6000DualMonitor
                 var buttons = new FlowLayoutPanel { Width = 540, Height = 36 };
                 buttons.Controls.Add(_csvEnabled); buttons.Controls.Add(_csvMappingButton); buttons.Controls.Add(_csvFolder);
                 panel.Controls.Add(buttons); panel.Controls.Add(_csvState);
-                panel.Controls.Add(new Label { Text = "항목 설정은 카메라와 검사 흐름별로 고정됩니다. 모델을 바꿔도 유지됩니다.\r\n연결한 Format 모듈이 없으면 CSV 기록만 중지됩니다.", Width = 540, Height = 50 });
+                panel.Controls.Add(new Label { Text = "항목 확인에서 고정된 Format 모듈을 볼 수 있습니다. 기록 중에도 확인할 수 있습니다.\r\n연결한 Format 모듈이 없으면 CSV 기록만 중지됩니다.", Width = 540, Height = 50 });
                 dialog.Controls.Add(panel);
                 dialog.ShowDialog(this);
                 buttons.Controls.Clear(); panel.Controls.Remove(_csvState); // Keep persistent controls alive.
             }
         }
-        private void ConfigureCsvMapping()
+        private void ShowCsvMapping()
         {
             var session = _session;
             if (session == null) return;
-            if (_csvActive)
-            {
-                MessageBox.Show(this, "CSV 기록 저장 체크를 해제한 다음 항목을 변경하세요.", "CSV 설정");
-                return;
-            }
             try
             {
-                string recipe = _csvRecipePath;
-                CsvModuleMapping previous = null;
-                try { previous = _csvMappingStore.Read(session.CsvProcedureName, recipe); }
-                catch (Exception ex) { System.Diagnostics.Trace.WriteLine("CSV mapping: " + ex.Message); }
-                using (var dialog = new CsvMappingForm(session.ListCsvModuleNames(), previous))
-                {
-                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                    if (!ReferenceEquals(session, _session) || recipe != _csvRecipePath) throw new InvalidOperationException("레시피가 변경되었습니다. 항목 설정을 다시 열어주세요.");
-                    _csvMappingStore.Write(session.CsvProcedureName, recipe, dialog.Selection);
-                    _csvActivationError = null;
-                    if (_csvEnabled.Checked) ApplyCsvSetting(true, true);
-                    else UpdateCsvStatus();
-                }
+                var mapping = _csvMappingStore.Current(session.CsvProcedureName, _csvRecipePath);
+                using (var dialog = new CsvMappingForm(session.ListCsvModuleNames(), mapping))
+                    dialog.ShowDialog(_csvMappingButton.FindForm() ?? (IWin32Window)this);
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "CSV 항목 설정", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "CSV 항목 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
         private void ApplyCsvSetting(bool wanted, bool notify)
         {
