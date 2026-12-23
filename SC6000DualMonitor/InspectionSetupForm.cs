@@ -110,7 +110,7 @@ namespace SC6000DualMonitor
                 string result = "";
                 InspectionSettingsController.Apply(_session, requested, _ranges, delegate
                 {
-                    if (camera != null) result = camera.RecheckDimensions(frame, false);
+                    if (camera != null) result = camera.RecheckDimensions(frame);
                 });
                 if (ReadCamera()) _state.Text = "카메라 적용 및 레시피 저장 완료  " + result;
             }

@@ -148,6 +148,9 @@ namespace SC6000DualMonitor
                 inspection = new RemoteInspectionSession(_settings);
                 inspection.DisplayedFrame = guid => _capture == null || _displayHold.IsHeld || _recipeLoading || _recipeRefreshPending
                     ? 0u : _capture.DisplayedFrame(guid);
+                inspection.CopyPhoto = (guid, frame) => _capture.CopyPhoto(guid, frame);
+                inspection.ShowRecheck = _displayHold.ShowRecheck;
+                inspection.ClearRecheck = _displayHold.ClearRecheck;
                 _solutions.Inspection.Bind(inspection, path);
                 _boundRecipe = path; _captureSession = inspection;
                 inspection.NgCaptureRequested += OnNgCapture;
@@ -274,6 +277,8 @@ namespace SC6000DualMonitor
         private void CaptureTick()
         {
             if (DateTime.UtcNow - _lastGraphicsRead > TimeSpan.FromSeconds(2)) RefreshGraphics();
+            _displayHold.CheckRecheckFrame(_recipeLoading || _recipeRefreshPending || _captureSession == null
+                ? 0 : _captureSession.CompletedFrame);
             if (_recipeLoading) return;
             if (_recipeRefreshPending)
             {
@@ -300,10 +305,12 @@ namespace SC6000DualMonitor
         }
         private void DetachCapture()
         {
+            _displayHold.ClearRecheck();
             if (_capture != null) { try { _capture.Dispose(); } catch (Exception ex) { Trace.WriteLine(ex); } _capture = null; }
         }
         private void ResetCaptureBinding()
         {
+            _displayHold.ClearRecheck();
             if (_captureSession != null) _captureSession.NgCaptureRequested -= OnNgCapture;
             _captureSession = null;
             if (_pendingCaptures.Count > 0) { _missed += _pendingCaptures.Count; _film.SetStatus("레시피 전환으로 미완료 NG 캡처 " + _pendingCaptures.Count + "건 취소 / 누락 " + _missed); }

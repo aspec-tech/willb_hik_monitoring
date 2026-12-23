@@ -40,6 +40,9 @@ class SdkCaptureContractTests
         Check(view.GetField("OwnerProcessGUID",F).FieldType==typeof(string),"procedure association contract");
         var image=view.GetField("ImageView",F).FieldType;
         Check(image.GetProperty("Source")!=null && image.GetProperty("ImageDataSource")!=null,"rendered image availability contract");
+        foreach (string key in new [] {"ImageSourceWidth","ImageSourceHeight","ClipXPixel","ClipYPixel","OffSetXPixel","OffSetYPixel"})
+            Check(image.GetProperty(key).PropertyType==typeof(int),"sensor coordinate contract "+key);
+        Check(image.GetField("isCliped",F).FieldType==typeof(bool),"image crop flag");
         var end=image.GetProperty("OnSetImageEnd"); var parameters=end.PropertyType.GetMethod("Invoke").GetParameters();
         Check(parameters.Length==2 && parameters[0].ParameterType==typeof(object) && parameters[1].ParameterType==typeof(string),"post-render callback contract");
         var calls=Calls(app.GetType("SC6000DualMonitor.ViewerForm").GetMethod("Connect",F)).ToArray();
@@ -48,7 +51,15 @@ class SdkCaptureContractTests
         var pathCalls=Calls(app.GetType("SC6000DualMonitor.RemoteSolutionSession").GetProperty("CurrentPath").GetGetMethod()).ToArray();
         Check(pathCalls.Any(m=>m.Name=="ReadDevicePath") && !pathCalls.Any(m=>m.Name=="get_SolutionPath"),"native camera path instead of stale managed cache");
         Check(app.GetType("SC6000DualMonitor.RemoteReplayDevice")==null && app.GetType("SC6000DualMonitor.ReplayControl")==null,"camera replay implementation removed");
-        Check(!app.GetReferencedAssemblies().Any(a=>a.Name=="ImageSourceModuleCs"),"no image source mutation dependency");
+        // Exposure reads the type of Image Source and reinspection locates its ID.
+        // Neither may change the source to a local file or shoot a new product.
+        foreach (string type in new [] {"RemoteExposureSession","DimensionRecheck"})
+        {
+            var methods=app.GetType("SC6000DualMonitor."+type,true).GetMethods(F|BindingFlags.Public|BindingFlags.Static|BindingFlags.DeclaredOnly);
+            var invoked=methods.Where(m=>m.GetMethodBody()!=null).SelectMany(Calls).ToArray();
+            Check(!invoked.Any(m=>m.DeclaringType.Namespace=="ImageSourceModuleCs" && !m.Name.StartsWith("get_")),"read-only image source: "+type);
+            Check(!invoked.Any(m=>m.Name=="Run" || m.Name=="RunOnce"),"no procedure trigger: "+type);
+        }
         var film=app.GetType("SC6000DualMonitor.NgFilmStrip");
         Check(film.GetEvent("ReplayRequested")==null && film.GetProperty("ReplayMode")==null,"no replay events or mode");
         var viewer=app.GetType("SC6000DualMonitor.ViewerForm");

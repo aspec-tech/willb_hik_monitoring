@@ -20,6 +20,7 @@ namespace SC6000DualMonitor
         private int _generation;
         private DateTime _acknowledgedUtc;
         public bool IsHeld { get; private set; }
+        public uint RecheckFrame { get; private set; }
         public InspectionDisplayHold(Control host)
         {
             _host = host; _cover.Controls.Add(_picture); _cover.Controls.Add(_banner); host.Controls.Add(_cover);
@@ -27,6 +28,7 @@ namespace SC6000DualMonitor
         public int Reserve(string camera, NgCaptureEventArgs result)
         {
             if (IsHeld || result.TimeUtc <= _acknowledgedUtc) return 0;
+            ClearRecheck();
             int token = ++_generation; IsHeld = true;
             _banner.Text = result.Outcome + " 화면 고정 · 검사 회차 " + result.Frame + "\r\n해당 화면 확보 중 · 검사는 계속 진행됩니다.";
             _cover.Visible = true; _cover.BringToFront();
@@ -47,6 +49,32 @@ namespace SC6000DualMonitor
         public void SetImage(int token, BitmapSource snapshot, string outcome, uint frame)
         {
             if (token == 0 || token != _generation || !IsHeld) return;
+            ReplacePicture(snapshot);
+            _banner.Text = outcome + " 화면 고정 · 검사 회차 " + frame + "\r\n검사는 계속 진행 중입니다. 확인을 누르면 실시간 화면으로 돌아갑니다.";
+            _cover.BringToFront();
+        }
+        public void ShowRecheck(uint frame, BitmapSource snapshot, string verdict)
+        {
+            if (IsHeld || frame == 0) throw new InvalidOperationException("고정 화면은 교체할 수 없습니다.");
+            ReplacePicture(snapshot);
+            RecheckFrame = frame;
+            _banner.BackColor = verdict == "OK" ? Color.DarkGreen : Color.DarkRed;
+            _banner.Text = verdict == null
+                ? "재검사 미확인  ·  원본 사진  ·  회차 " + frame + "\r\n다음 트리거로 저장한 치수를 확인하세요."
+                : "치수 재검사  " + verdict + "   ·   회차 " + frame + "   ·   " + DateTime.Now.ToString("HH:mm:ss") +
+                  "\r\n저장한 기준으로 재검사한 사진입니다. 다음 촬영 시 검사 화면으로 돌아갑니다.";
+            _cover.Visible = true; _cover.BringToFront(); _cover.Refresh();
+        }
+        public void ClearRecheck()
+        {
+            if (RecheckFrame != 0) Reset();
+        }
+        public void CheckRecheckFrame(uint current)
+        {
+            if (RecheckFrame != current) ClearRecheck();
+        }
+        private void ReplacePicture(BitmapSource snapshot)
+        {
             var pixels = new FormatConvertedBitmap(snapshot, PixelFormats.Bgra32, null, 0); pixels.Freeze();
             var image = new Bitmap(pixels.PixelWidth, pixels.PixelHeight, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             try
@@ -57,8 +85,6 @@ namespace SC6000DualMonitor
                 var previous = _picture.Image; _picture.Image = image; if (previous != null) previous.Dispose();
             }
             catch { image.Dispose(); throw; }
-            _banner.Text = outcome + " 화면 고정 · 검사 회차 " + frame + "\r\n검사는 계속 진행 중입니다. 확인을 누르면 실시간 화면으로 돌아갑니다.";
-            _cover.BringToFront();
         }
         public void CaptureFailed(int token, string message)
         {
@@ -67,6 +93,7 @@ namespace SC6000DualMonitor
         public void Acknowledge() { _acknowledgedUtc = DateTime.UtcNow; Reset(); }
         public void Reset()
         {
+            RecheckFrame = 0; _banner.BackColor = Color.DarkRed;
             IsHeld = false; ++_generation; _cover.Visible = false;
             if (_dialog != null) { _dialog.Dispose(); _dialog = null; }
             var image = _picture.Image; _picture.Image = null; if (image != null) image.Dispose();

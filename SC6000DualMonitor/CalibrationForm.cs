@@ -38,7 +38,7 @@ namespace SC6000DualMonitor
             bool suggested = mapping != null && mapping.HasSizes && !string.IsNullOrEmpty(mapping.SuggestedFrom);
             layout.Controls.Add(new Label { Dock = DockStyle.Fill, Text = session.Description +
                 "\r\n표시 중인 기준 제품의 실제 치수(mm)를 입력하세요. 원은 지름을 입력합니다." +
-                "\r\n생산 트리거를 멈추고 적용하면 현재 레시피에 저장한 뒤 같은 회차의 치수를 재판정합니다." +
+                "\r\n생산 트리거를 멈추고 적용하면 같은 사진을 다시 검사해 메인 화면에 표시합니다." +
                 (suggested ? "\r\n" + mapping.SuggestedFrom + "의 입력값입니다. 현재 모델의 실제 치수를 확인하세요." :
                     "\r\n다른 제품을 측정하려면 [기준 측정값 읽기]를 누른 뒤 트리거를 1회 보내세요.") }, 0, 0);
             var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = count + 1, AutoScroll = true, CellBorderStyle = TableLayoutPanelCellBorderStyle.Single };
@@ -137,7 +137,7 @@ namespace SC6000DualMonitor
                 CalibrationController.Apply(_session, _session.Baseline, _requested, delegate
                 {
                     try { result = _session.Recheck(_frame.Frame); }
-                    catch (Exception ex) { result = "화면 재판정 실패: " + ex.Message; }
+                    catch (Exception ex) { result = "사진 재검사 실패. " + ex.Message; }
                 });
                 if (_mapping != null)
                 {

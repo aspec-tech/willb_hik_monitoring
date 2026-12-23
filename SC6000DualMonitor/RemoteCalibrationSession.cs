@@ -79,9 +79,11 @@ namespace SC6000DualMonitor
             {
                 var manager = _sources[i].SolRoot.ServerSDKManagerInstance.mModuleManager;
                 var raw = manager.QueryModuleOneResult(_sources[i].ID, false);
-                if (!raw.HasValue || raw.Value.nExecuteCount != frame) return null;
+                if (!raw.HasValue) return null;
                 var result = manager.PreProData(raw.Value);
                 if (!TryPixel(result, _fields[i], out pixels[i])) return null;
+                if (result.bIsSelfExecute == 0 ? result.nExecuteCount != frame :
+                    !_owner.MatchesRecheck(frame, _sources[i].ID, _fields[i], pixels[i])) return null;
             }
             if (frame != _owner.CurrentFrame()) return null;
             return new CalibrationFrame { Frame = frame, Pixels = pixels, Time = DateTime.Now };
@@ -89,7 +91,7 @@ namespace SC6000DualMonitor
         public string Recheck(uint frame)
         {
             VerifyRecipe();
-            return _owner.RecheckDimensions(frame, true);
+            return _owner.RecheckDimensions(frame);
         }
         public void Arm()
         {
@@ -128,7 +130,8 @@ namespace SC6000DualMonitor
         private static bool TryPixel(ImvsSdkDefine.IMVS_MODULE_RESULT_INFO_LIST_EX_Data data, string field, out double pixel)
         {
             pixel = 0;
-            if (data.bIsSelfExecute != 0 || data.nErrorCode != 0 || data.pInfo == null) return false;
+            // OnSource rejects self runs. ReadDisplayed validates them against the verified photo.
+            if (data.nErrorCode != 0 || data.pInfo == null) return false;
             var values = data.pInfo.Where(f => f.strParamName == field).ToArray();
             if (values.Length != 1 || values[0].nValueStatus != 1 || values[0].nValueNum != 1 ||
                 values[0].pFloatValue == null || values[0].pFloatValue.Length != 1) return false;

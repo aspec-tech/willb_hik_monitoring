@@ -49,6 +49,23 @@ namespace SC6000DualMonitor
             uint frame = views[0].CompletedFrame.GetValueOrDefault();
             return frame != 0 && views.All(v => Matches(v, frame, procedure)) ? frame : 0;
         }
+        public RecheckPicture CopyPhoto(string procedure, uint frame)
+        {
+            var view = _views.Single(v => Matches(v, frame, procedure));
+            var type = view.Image.GetType();
+            Func<string, int> read = name => (int)type.GetProperty(name).GetValue(view.Image, null);
+            var region = new Rect(0, 0, read("ImageSourceWidth"), read("ImageSourceHeight"));
+            // At high zoom the VM image bitmap may contain only the visible crop.
+            var clipped = type.GetField("isCliped", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (clipped != null && (bool)clipped.GetValue(view.Image))
+            {
+                region.X = read("OffSetXPixel"); region.Y = read("OffSetYPixel");
+                region.Width -= region.X + read("ClipXPixel"); region.Height -= region.Y + read("ClipYPixel");
+            }
+            var picture = new RecheckPicture(view.SourceProperty.GetValue(view.Image, null) as BitmapSource, region);
+            if (!Matches(view, frame, procedure)) throw new InvalidOperationException("사진을 읽는 중 회차가 변경되었습니다.");
+            return picture;
+        }
         public string Describe()
         {
             return "화면 임시 보관: " + _snapshots.Count + "개 / " + (_snapshotBytes / 1024 / 1024) + "MB / 오래된 화면 제거: " + _evicted +

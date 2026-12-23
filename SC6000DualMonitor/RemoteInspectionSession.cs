@@ -31,7 +31,11 @@ namespace SC6000DualMonitor
         private readonly HashSet<uint> _completedFrames = new HashSet<uint>();
         private readonly Queue<uint> _completedFrameOrder = new Queue<uint>();
         private volatile uint _lastCompletedFrame;
-        private uint _lastRecheckedFrame;
+        private volatile RecheckResult _lastRecheck;
+        internal uint CompletedFrame { get { return _lastCompletedFrame; } }
+        internal Func<string, uint, RecheckPicture> CopyPhoto;
+        internal Action<uint, System.Windows.Media.Imaging.BitmapSource, string> ShowRecheck;
+        internal Action ClearRecheck;
         internal Func<string, uint> DisplayedFrame;
         internal uint CurrentFrame()
         {
@@ -145,6 +149,7 @@ namespace SC6000DualMonitor
                 uint frame = status.nExecuteCount;
                 if (!_completedFrames.Add(frame)) return;
                 _lastCompletedFrame = frame;
+                _lastRecheck = null;
                 _completedFrameOrder.Enqueue(frame);
                 while (_completedFrameOrder.Count > 128) _completedFrames.Remove(_completedFrameOrder.Dequeue());
                 try
@@ -261,68 +266,45 @@ namespace SC6000DualMonitor
             }
         }
 
-        // Self-run only the calculation and display modules. Running the procedure
-        // here would acquire another product and could fire the camera I/O.
-        internal string RecheckDimensions(uint frame, bool recalculate)
+        internal bool MatchesRecheck(uint frame, uint moduleId, string field, double pixel)
         {
+            var last = _lastRecheck;
+            Dictionary<string, double> values;
+            double verified;
+            return last != null && frame != 0 && frame == _lastCompletedFrame &&
+                last.Measurements.TryGetValue(moduleId, out values) && values.TryGetValue(field, out verified) && verified == pixel;
+        }
+
+        internal string RecheckDimensions(uint frame)
+        {
+            RecheckPicture photo = null;
             try
             {
+                ClearRecheck?.Invoke();
+                _lastRecheck = null;
                 if (!_paused || _disposed || frame == 0 || CurrentFrame() != frame)
-                    return "화면 회차가 달라 재판정을 건너뛰었습니다. 다음 트리거부터 적용됩니다.";
-                var modules = _procedure.GetAllModuleList();
-                var graphics = new List<VmModule>();
-                var formats = new List<VmModule>();
-                var calculators = new List<VmModule>();
-                var inputs = CalibrationDeviceData.Subscriptions(_condition);
-                for (int i = 0; i < modules.nNum; i++)
-                {
-                    var module = _procedure.GetModuleByID(modules.astModuleInfo[i].nModuleID) as VmModule;
-                    if (module == null) continue;
-                    if (module is CalculatorModuleCs.CalculatorModuleTool && inputs.Any(link => link.nPubModuleID == module.ID))
-                        calculators.Add(module);
-                    if (module.GetType().FullName == "GraphicsSetModuleCs.GraphicsSetModuleTool" && module.Name == "Graphics Set1")
-                        graphics.Add(module);
-                    if (module.GetType().FullName == "FormatModuleCs.FormatModuleTool") formats.Add(module);
-                }
-                if (recalculate && calculators.Count != 1)
-                    throw new InvalidOperationException("치수 판정에 연결된 계산 모듈을 하나로 확인할 수 없습니다.");
-                var manager = _procedure.SolRoot.ServerSDKManagerInstance.mModuleManager;
-                var last = manager.QueryModuleOneResult(_condition.ID, false);
-                if (!last.HasValue || (last.Value.bIsSelfExecute == 0 ? last.Value.nExecuteCount : _lastRecheckedFrame) != frame)
-                    throw new InvalidOperationException("판정 회차가 화면과 일치하지 않습니다.");
-                var plan = new List<VmModule>();
-                if (recalculate)
-                {
-                    var calculator = calculators[0];
-                    plan.Add(calculator);
-                    plan.AddRange(formats.Where(m => CalibrationDeviceData.Subscriptions(m).Any(l => l.nPubModuleID == calculator.ID)));
-                }
-                plan.Add(_condition);
-                plan.AddRange(graphics);
-                string verdict = null;
-                foreach (var module in plan)
-                {
-                    if (CurrentFrame() != frame) throw new InvalidOperationException("화면 회차가 변경되었습니다.");
-                    manager.SyncSelfRun(module.ID, false);
-                    var raw = manager.QueryModuleOneResult(module.ID, false);
-                    if (!raw.HasValue || raw.Value.nErrorCode != 0 || raw.Value.bIsSelfExecute == 0)
-                        throw new InvalidOperationException(module.Name + " 재실행 결과를 확인할 수 없습니다.");
-                    if (module == _condition)
-                    {
-                        var result = manager.PreProData(raw.Value);
-                        var output = result.pInfo.FirstOrDefault(f => (f.strParamName ?? "").Trim('%') == "StrResult");
-                        if (output.pStringValue != null && output.pStringValue.Length == 1)
-                            verdict = (output.pStringValue[0].strValue ?? "").Trim().ToUpperInvariant();
-                        if (verdict != "OK" && verdict != "NG") throw new InvalidOperationException("판정 결과를 확인할 수 없습니다.");
-                        _lastRecheckedFrame = frame;
-                    }
-                }
-                return "회차 " + frame + " 재판정 " + verdict + (graphics.Count == 0 ? " · Graphics Set1 없음" : "");
+                    return "화면 회차가 달라 재검사하지 못했습니다. 다음 트리거로 확인하세요.";
+                photo = CopyPhoto(_procedure.GUID, frame);
+                var check = new DimensionRecheck(_procedure, _condition);
+                var result = check.Execute(frame, ReadRanges(), CurrentFrame);
+                var picture = photo.Render(result);
+                if (CurrentFrame() != frame) throw new InvalidOperationException("재검사 화면이 바뀌었습니다.");
+                ShowRecheck(frame, picture, result.Verdict);
+                _lastRecheck = result;
+                CameraLog.Write(_cameraIp, "DimensionRecheck", "Frame=" + frame + " " + result.Verdict + " " +
+                    string.Join(", ", result.Dimensions.Select(d => d.Range.Definition.Caption + "=" + d.Value)));
+                return "회차 " + frame + " 재검사 " + result.Verdict + " · 검사 화면 교체 완료";
             }
             catch (Exception ex)
             {
                 CameraLog.Write(_cameraIp, "DimensionRecheck", ex.ToString());
-                return "화면 재판정 실패: " + ex.Message + " 다음 트리거로 확인하세요.";
+                try
+                {
+                    // Do not leave old dimensions on a saved but unverified photo.
+                    if (photo != null && CurrentFrame() == frame) ShowRecheck(frame, photo.Photo, null);
+                }
+                catch (Exception displayError) { CameraLog.Write(_cameraIp, "DimensionDisplay", displayError.ToString()); }
+                return "재검사 결과 미확인. " + ex.Message + " 다음 트리거로 확인하세요.";
             }
         }
         public void Pause()
