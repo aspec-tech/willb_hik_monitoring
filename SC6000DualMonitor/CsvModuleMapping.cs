@@ -16,7 +16,7 @@ namespace SC6000DualMonitor
             ModuleNames = (names ?? Enumerable.Empty<string>()).ToArray();
             if (ModuleNames.Length != 4 || ModuleNames.Any(string.IsNullOrWhiteSpace) ||
                 ModuleNames.Distinct(StringComparer.Ordinal).Count() != 4)
-                throw new InvalidOperationException("Top, Middle, Bottom, Circle의 서로 다른 모듈을 4개 선택하세요.");
+                throw new InvalidOperationException("CB, WIRE, INS, C에 해당하는 서로 다른 모듈을 4개 선택하세요.");
         }
         public void Validate(IEnumerable<string> available)
         {
@@ -43,7 +43,12 @@ namespace SC6000DualMonitor
             using (var hash = System.Security.Cryptography.SHA256.Create())
                 return Path.Combine(_folder, BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(procedure + "\n" + recipe))).Replace("-", "") + ".txt");
         }
-        // A marker in this camera's folder keeps the opt-in independent of its recipe mappings.
+        // The four slots and recording preference survive recipe switches independently.
+        private string FixedFile(string procedure)
+        {
+            if (string.IsNullOrWhiteSpace(procedure)) throw new InvalidOperationException("CSV 검사 흐름을 확인할 수 없습니다.");
+            return Path.Combine(_folder, "fixed-" + Path.GetFileName(FileFor(procedure, "shared")));
+        }
         private string RecordingMarker { get { return Path.Combine(_folder, "recording.enabled"); } }
         public bool RecordingRequested { get { return File.Exists(RecordingMarker); } }
         public void SaveRecordingPreference(bool enabled)
@@ -57,20 +62,35 @@ namespace SC6000DualMonitor
         }
         public CsvModuleMapping Read(string procedure, string recipe)
         {
-            try
+            string file = FixedFile(procedure);
+            if (!File.Exists(file))
             {
-                string _file = FileFor(procedure, recipe);
-                if (!File.Exists(_file)) return null;
-                var names = File.ReadAllLines(_file, Encoding.UTF8);
-                return new CsvModuleMapping(names);
+                if (string.IsNullOrWhiteSpace(recipe)) return null;
+                file = FileFor(procedure, recipe);
+                if (!File.Exists(file)) return null;
             }
-            catch { return null; }
+            return new CsvModuleMapping(File.ReadAllLines(file, Encoding.UTF8));
+        }
+        public CsvModuleMapping Resolve(string procedure, string recipe, IEnumerable<string> available)
+        {
+            var mapping = Read(procedure, recipe);
+            if (mapping == null) throw new InvalidOperationException("항목 설정에서 이 카메라의 Format 모듈 4개를 한 번 선택하세요.");
+            mapping.Validate(available);
+            // Migrate only the active recipe's verified mapping. Never guess a column by module order.
+            if (!File.Exists(FixedFile(procedure))) Write(procedure, recipe, mapping);
+            return mapping;
         }
         public void Write(string procedure, string recipe, CsvModuleMapping mapping)
         {
-            string _file = FileFor(procedure, recipe);
-            Directory.CreateDirectory(Path.GetDirectoryName(_file));
-            File.WriteAllLines(_file, mapping.ModuleNames, new UTF8Encoding(false));
+            string file = FixedFile(procedure);
+            Directory.CreateDirectory(_folder);
+            string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllLines(temp, mapping.ModuleNames, new UTF8Encoding(false));
+                if (File.Exists(file)) File.Replace(temp, file, null); else File.Move(temp, file);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
         }
     }
 
@@ -92,9 +112,9 @@ namespace SC6000DualMonitor
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             for (int i = 0; i < 4; i++) table.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var explain = new Label { Text = "VisionMaster 이름과 관계없이 각 측정 항목에 연결할 Format 모듈 선택", Dock = DockStyle.Fill };
+            var explain = new Label { Text = "이 카메라의 같은 검사 흐름에서 모든 모델에 공통으로 사용할 Format 모듈을 선택하세요.", Dock = DockStyle.Fill };
             table.Controls.Add(explain, 0, 0); table.SetColumnSpan(explain, 2);
-            string[] labels = { "Top", "Middle", "Bottom", "Circle" };
+            string[] labels = { "CB (Top)", "WIRE (Middle)", "INS (Bottom)", "C (Circle)" };
             for (int i = 0; i < 4; i++)
             {
                 table.Controls.Add(new Label { Text = labels[i], Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, i + 1);

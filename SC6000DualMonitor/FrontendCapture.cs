@@ -41,6 +41,7 @@ namespace SC6000DualMonitor
         public event Action Rendered;
         public string Availability { get; private set; }
         public bool HasViews { get { return _views.Count > 0; } }
+        public bool Attached { get { return !_disposed && _views.Any(v => v.Control.IsLoaded && PresentationSource.FromVisual(v.Control) != null); } }
         public uint DisplayedFrame(string procedure)
         {
             var views = _views.Where(v => v.Control.IsVisible &&

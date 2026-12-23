@@ -183,7 +183,7 @@ namespace SC6000DualMonitor
                 var buttons = new FlowLayoutPanel { Width = 540, Height = 36 };
                 buttons.Controls.Add(_csvEnabled); buttons.Controls.Add(_csvMappingButton); buttons.Controls.Add(_csvFolder);
                 panel.Controls.Add(buttons); panel.Controls.Add(_csvState);
-                panel.Controls.Add(new Label { Text = "항목 설정에서 Top / Middle / Bottom / Circle에 해당하는 Format 모듈을 선택하세요.\r\nCSV 기록은 창을 닫아도 계속됩니다. 카메라 레시피는 변경하지 않습니다.", Width = 540, Height = 50 });
+                panel.Controls.Add(new Label { Text = "항목 설정은 카메라와 검사 흐름별로 고정됩니다. 모델을 바꿔도 유지됩니다.\r\n연결한 Format 모듈이 없으면 CSV 기록만 중지됩니다.", Width = 540, Height = 50 });
                 dialog.Controls.Add(panel);
                 dialog.ShowDialog(this);
                 buttons.Controls.Clear(); panel.Controls.Remove(_csvState); // Keep persistent controls alive.
@@ -201,7 +201,10 @@ namespace SC6000DualMonitor
             try
             {
                 string recipe = _csvRecipePath;
-                using (var dialog = new CsvMappingForm(session.ListCsvModuleNames(), _csvMappingStore.Read(session.CsvProcedureName, _csvRecipePath)))
+                CsvModuleMapping previous = null;
+                try { previous = _csvMappingStore.Read(session.CsvProcedureName, recipe); }
+                catch (Exception ex) { System.Diagnostics.Trace.WriteLine("CSV mapping: " + ex.Message); }
+                using (var dialog = new CsvMappingForm(session.ListCsvModuleNames(), previous))
                 {
                     if (dialog.ShowDialog(this) != DialogResult.OK) return;
                     if (!ReferenceEquals(session, _session) || recipe != _csvRecipePath) throw new InvalidOperationException("레시피가 변경되었습니다. 항목 설정을 다시 열어주세요.");
@@ -224,7 +227,8 @@ namespace SC6000DualMonitor
                     session.CsvSampleReady -= OnCsvSample;
                     session.CsvSampleReady += OnCsvSample;
                     _csvActive = true;
-                    session.SetCsvCaptureEnabled(true, _csvMappingStore.Read(session.CsvProcedureName, _csvRecipePath));
+                    var mapping = _csvMappingStore.Resolve(session.CsvProcedureName, _csvRecipePath, session.ListCsvModuleNames());
+                    session.SetCsvCaptureEnabled(true, mapping);
                 }
                 else
                 {

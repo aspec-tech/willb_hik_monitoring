@@ -37,9 +37,10 @@ namespace SC6000DualMonitor
         internal Action<uint, System.Windows.Media.Imaging.BitmapSource, string> ShowRecheck;
         internal Action ClearRecheck;
         internal Func<string, uint> DisplayedFrame;
+        internal uint RenderedFrame { get { return DisplayedFrame == null ? 0 : DisplayedFrame(_procedure.GUID); } }
         internal uint CurrentFrame()
         {
-            uint shown = DisplayedFrame == null ? 0 : DisplayedFrame(_procedure.GUID);
+            uint shown = RenderedFrame;
             return shown == _lastCompletedFrame ? shown : 0;
         }
         private long _conditionCallbacks, _procedureCallbacks, _captureRequests;

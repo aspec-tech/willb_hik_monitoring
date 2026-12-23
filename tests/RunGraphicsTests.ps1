@@ -19,7 +19,7 @@ try {
     if ($LASTEXITCODE) { throw 'Graphics test compilation failed' }
     & ./test-results/GraphicsToggleTests.exe $Sdk SC6000DualMonitor/bin/Release/SC6000DualMonitor.exe
     if ($LASTEXITCODE) { throw 'Graphics tests failed' }
-    & (Join-Path $BuildTools 'Roslyn\csc.exe') /nologo /out:test-results/DisplayRecoveryTests.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll tests/DisplayRecoveryTests.cs
+    & (Join-Path $BuildTools 'Roslyn\csc.exe') /nologo /out:test-results/DisplayRecoveryTests.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll SC6000DualMonitor/DisplayWatch.cs tests/DisplayRecoveryTests.cs
     if ($LASTEXITCODE) { throw 'Display test compilation failed' }
     & ./test-results/DisplayRecoveryTests.exe SC6000DualMonitor/bin/Release/SC6000DualMonitor.exe
     if ($LASTEXITCODE) { throw 'Display recovery tests failed' }

@@ -28,6 +28,7 @@ namespace SC6000DualMonitor
         private bool _connected, _busy;
         public bool IsBusy { get { return _busy; } }
         public void RefreshCurrent() { ReadCurrent(); }
+        public void DisplayStatus(string message) { if (!_busy) SetState(message); }
         private string _currentPath;
         public SolutionPane(ISolutionSession session, Action reloadFrontend, CameraSettings settings = null)
         {
@@ -73,7 +74,7 @@ namespace SC6000DualMonitor
             _graphics.Click += delegate {
                 if (_graphics.Enabled && GraphicsChanged != null) GraphicsChanged(_graphics.CheckState != CheckState.Checked);
             };
-            _tip.SetToolTip(_reload, "현재 Operation Interface를 다시 읽습니다. Solution과 카운터는 유지됩니다.");
+            _tip.SetToolTip(_reload, "검사 후 영상이 멈추면 자동으로 다시 읽습니다. 이 버튼으로 직접 다시 읽을 수도 있습니다.");
 
             UpdateEnabled();
         }
@@ -126,14 +127,14 @@ namespace SC6000DualMonitor
         }
         private void ReloadDisplay()
         {
-            if (!_connected || _busy) return;
+            if (!_connected || _busy || Inspection.IsEditing) return;
             SetBusy(true, "화면 다시 읽는 중...");
             string state;
             try
             {
                 // Frontend only: never load the startup recipe, reset counts or restart acquisition.
                 _reloadFrontend();
-                state = "화면 다시 읽기 완료. 다음 검사 영상과 Errors를 확인하세요.";
+                state = "다시 읽음 · 다음 검사 영상 대기";
             }
             catch (Exception ex)
             {

@@ -23,6 +23,9 @@ namespace SC6000DualMonitor
         private readonly RemoteSolutionSession _remoteSolutions;
         private readonly Label _status;
         private bool _frontendLoaded;
+        private bool _reloading;
+        private readonly DisplayWatch _displayWatch = new DisplayWatch();
+        private readonly Stopwatch _displayClock = Stopwatch.StartNew();
         private DateTime _lastGraphicsRead;
         private bool _connected;
         private bool _resizeQueued;
@@ -88,7 +91,7 @@ namespace SC6000DualMonitor
             _solutions.Content.Controls.Add(images);
             _displayHold = new InspectionDisplayHold(_live);
             _live.SizeChanged += delegate { QueueFrontendResize(); };
-            _captureTimer.Tick += delegate { CaptureTick(); };
+            _captureTimer.Tick += delegate { if (!_reloading) CaptureTick(); };
             Controls.Add(_solutions);
             _layoutTimer.Tick += delegate { FitParent(); };
             Shown += delegate { FitParent(); _layoutTimer.Start(); BeginInvoke(new Action(Connect)); };
@@ -97,13 +100,61 @@ namespace SC6000DualMonitor
 
         private void ReloadFrontend()
         {
-            _solutions.SetGraphicsState(CheckState.Unchecked, false, "화면 다시 읽는 중");
-            DetachCapture();
-            _frontendLoaded = false;
-            _frontend.LoadFrontendSource();
-            _frontendLoaded = true;
-            QueueFrontendResize();
-            BeginInvoke(new Action(AttachCapture));
+            if (_captureSession != null) _displayWatch.ReloadStarted(_displayClock.ElapsedMilliseconds, _captureSession.CompletedFrame);
+            LoadDisplay();
+        }
+
+        private void LoadDisplay()
+        {
+            if (_reloading || _frontend == null || _frontend.IsDisposed)
+                throw new InvalidOperationException("화면을 다시 읽을 수 없는 상태입니다.");
+            _reloading = true;
+            try
+            {
+                _solutions.SetGraphicsState(CheckState.Unchecked, false, "화면 다시 읽는 중");
+                DetachCapture();
+                _frontend.LoadFrontendSource();
+                _frontendLoaded = true;
+            }
+            finally
+            {
+                // The previous SDK view may still be alive after a load error.
+                // Never leave the capture adapter permanently disconnected.
+                _reloading = false;
+                QueueFrontendResize();
+                PostUI(AttachCapture);
+            }
+        }
+
+        private void CheckDisplay()
+        {
+            var session = _captureSession;
+            if (session == null || !_connected || !_frontendLoaded || _reloading) return;
+            bool blocked = _solutions.IsBusy || _solutions.Inspection.IsEditing || _recipeLoading ||
+                _recipeRefreshPending || _displayHold.IsHeld || _displayHold.RecheckFrame != 0 || !Visible;
+            try
+            {
+                var frame = session.CompletedFrame;
+                var rendered = blocked ? 0 : session.RenderedFrame;
+                var decision = _displayWatch.Observe(_displayClock.ElapsedMilliseconds, frame, rendered, blocked);
+                if (decision == DisplayWatch.Decision.Confirmed)
+                {
+                    _solutions.DisplayStatus("영상 수신 확인 · " + rendered + "회");
+                    CameraLog.Write(_settings.Ip, "DisplayRestored", "Frame=" + rendered);
+                }
+                else if (decision == DisplayWatch.Decision.Reload)
+                {
+                    CameraLog.Write(_settings.Ip, "DisplayReload", "Completed=" + frame + "; Rendered=" + rendered);
+                    _solutions.DisplayStatus("영상 지연 · 자동으로 다시 읽는 중");
+                    LoadDisplay();
+                    _solutions.DisplayStatus("자동으로 다시 읽음 · 다음 검사 영상 대기");
+                }
+            }
+            catch (Exception ex)
+            {
+                CameraLog.Write(_settings.Ip, "DisplayRecoveryError", ex.ToString());
+                _solutions.DisplayStatus("자동 화면 복구 실패 · " + ex.GetBaseException().Message);
+            }
         }
 
         private void RefreshGraphics()
@@ -287,12 +338,14 @@ namespace SC6000DualMonitor
                 try
                 {
                     ResetCaptureBinding(); _solutions.Inspection.Unbind();
-                    ReloadFrontend(); _solutions.RefreshCurrent(); BindInspection();
+                    try { ReloadFrontend(); }
+                    finally { _solutions.RefreshCurrent(); BindInspection(); }
                 }
                 catch (Exception ex) { _film.SetStatus("레시피 화면 동기화 실패: " + ex.Message); }
             }
-            if ((_capture == null || !_capture.HasViews) && DateTime.UtcNow - _lastAttachAttempt > TimeSpan.FromSeconds(2)) AttachCapture();
+            if (DateTime.UtcNow - _lastAttachAttempt > TimeSpan.FromSeconds(2) && (_capture == null || !_capture.Attached)) AttachCapture();
             TryPendingCaptures();
+            CheckDisplay();
         }
         private void AttachCapture()
         {
@@ -310,6 +363,7 @@ namespace SC6000DualMonitor
         }
         private void ResetCaptureBinding()
         {
+            _displayWatch.Reset();
             _displayHold.ClearRecheck();
             if (_captureSession != null) _captureSession.NgCaptureRequested -= OnNgCapture;
             _captureSession = null;

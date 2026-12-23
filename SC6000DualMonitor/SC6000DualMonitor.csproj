@@ -82,6 +82,7 @@
     <Compile Include="NgFrameMatcher.cs" />
     <Compile Include="InspectionDisplayHold.cs" />
     <Compile Include="FrontendCapture.cs" />
+    <Compile Include="DisplayWatch.cs" />
     <Compile Include="RecheckPicture.cs" />
     <Compile Include="DimensionRecheck.cs" />
     <Compile Include="FrontendGraphics.cs" />
